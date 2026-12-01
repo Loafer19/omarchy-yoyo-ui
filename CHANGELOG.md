@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.4.0
+
+New (nothing in `ui/` changes):
+
+- `preview/`: the screenshot tooling the three plugins each carried a copy of,
+  vendored next to `ui/` as `vendor/yoyo-ui/preview/`.
+  - `KeyboardPanel.qml`: the offscreen stand-in for Omarchy's layer-shell
+    `Ui/KeyboardPanel.qml` (byte-identical in Throttle, System Tidy and
+    Notification Center until now).
+  - `lib.sh`: `yoyo_preview_init` / `yoyo_preview_stage` / `yoyo_preview_render`,
+    the skip checks, config-dir layout and offscreen `qs` run that the plugins'
+    `tools/render-previews.sh` repeated. Harness QML, fake data and the list of
+    images stay in each plugin.
+- `tools/sync-ui.sh` vendors `preview/` too (into `vendor/yoyo-ui/preview/`);
+  `MANIFEST`, `--check` and `--check-upstream` cover it. A ref older than v0.4.0
+  has no `preview/` and still syncs. Copy the new script into each plugin.
+- `.github/workflows/release.yml`: a push to `master` whose CHANGELOG version has
+  no tag yet tags it and publishes a GitHub release with that section as notes
+  (see README, Releasing).
+- `tests/run.sh`: the sync round trip covers `preview/`; `preview/lib.sh` is
+  checked against a fake `qs` and a fake Omarchy shell.
+
 ## v0.3.0
 
 New (all additive; nothing existing changes how it looks or what it takes):

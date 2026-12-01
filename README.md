@@ -37,15 +37,17 @@ Copy [`tools/sync-ui.sh`](tools/sync-ui.sh) into the plugin as
 `tools/sync-ui.sh` (it works on its parent directory, the plugin root), then:
 
 ```sh
-tools/sync-ui.sh v0.3.0      # or any tag / commit
+tools/sync-ui.sh v0.4.0      # or any tag / commit
 git add tools/sync-ui.sh vendor/yoyo-ui
 ```
 
 That clones this repo, checks the ref out and replaces `vendor/yoyo-ui/` with
 the contents of `ui/`, plus:
 
+- `vendor/yoyo-ui/preview/`: the screenshot tooling (see
+  [Preview tooling](#preview-tooling)), from this repo's `preview/` (v0.4.0+);
 - `vendor/yoyo-ui/VERSION`: `ref`, the full `commit` hash, `repo`;
-- `vendor/yoyo-ui/MANIFEST`: sha256 of every vendored file.
+- `vendor/yoyo-ui/MANIFEST`: sha256 of every vendored file, `preview/` included.
 
 `YOYO_UI_REPO=/path/or/url tools/sync-ui.sh <ref>` uses another source (a local
 checkout while developing the library). Update = run it again with the new tag
@@ -164,6 +166,36 @@ panels open at once, the one opened last wins.
   `Style.spacing.hairline` / `Style.font.icon`, which qmllint reports as
   `missing-property`.
 
+## Preview tooling
+
+Each plugin renders its README screenshots offscreen from the real QML with
+`tools/render-previews.sh`. The parts every plugin needs are vendored with the
+UI (`vendor/yoyo-ui/preview/`, v0.4.0+):
+
+- `KeyboardPanel.qml`: a stand-in for Omarchy's `Ui/KeyboardPanel.qml`, which is
+  a layer-shell window and cannot map offscreen. It draws the same card in a
+  plain `Item`, with the same properties and `fitted*` / `close()` functions.
+- `lib.sh`: `source` it from `render-previews.sh`. `yoyo_preview_init NAME [TOOL…]`
+  skips the script (exit 0) without `qs`, the extra tools or Omarchy's shell;
+  `yoyo_preview_stage ROOT [tar args]` lays out the Quickshell config dir
+  (Omarchy's `Commons` and `Ui`, the stub, a copy of the plugin);
+  `yoyo_preview_render FILE ENTRY [VAR=VALUE…]` runs one offscreen render and
+  checks the PNG was saved.
+
+The plugin keeps its own harness QML (`tests/preview/*.qml`), fake data and the
+list of images. See the header of [`preview/lib.sh`](preview/lib.sh) for the
+shape of a script.
+
+## Releasing
+
+Merging to `master` releases automatically
+([`release.yml`](.github/workflows/release.yml)): bump the version in
+[CHANGELOG.md](CHANGELOG.md) (a new `## vX.Y.Z` section on top; keep
+`## Unreleased` above it for work in progress), merge, and the workflow tags
+that commit `vX.Y.Z` and publishes a GitHub release with the section as its
+notes. If the tag already exists the push releases nothing. Plugins pin the new
+tag with `tools/sync-ui.sh vX.Y.Z`.
+
 ## Versioning
 
 Semver tags (`v0.1.0`, …). Patch: fixes with no visual or API change. Minor:
@@ -180,7 +212,9 @@ tests/run.sh [OUT_DIR]   # default tests/out
 
 Runs ShellCheck on the scripts (skipped if not installed; `SHELLCHECK=…`)
 and round-trips `tools/sync-ui.sh` against a throwaway repo (clean `--check`,
-edited / added / removed file and forged `MANIFEST` all caught, bad ref fails).
+edited / added / removed file, in `ui/` or `preview/`, and forged `MANIFEST` all
+caught, bad ref fails) and checks `preview/lib.sh` against a fake `qs` (skips,
+config layout with the stub, a render that saves nothing fails).
 When `qs` and `/usr/share/omarchy/shell` are present it also runs qmllint on
 `ui/` (any warning fails), renders `tests/fixture/` (a fake plugin with the
 library vendored by the script) offscreen with quickshell, twice (normal and

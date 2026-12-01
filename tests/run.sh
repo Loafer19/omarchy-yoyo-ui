@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tests/run.sh [OUT_DIR] — ShellCheck, sync-ui.sh round trip + hand-edit
-# detection, qmllint, and an offscreen quickshell render of tests/fixture
-# (a fake plugin that vendors ui/ with tools/sync-ui.sh). qmllint and qs
+# detection (ui/ and preview/), preview/lib.sh plumbing against a fake qs,
+# qmllint, and an offscreen quickshell render of tests/fixture (a fake plugin
+# that vendors the library with tools/sync-ui.sh). qmllint and qs
 # skip themselves when the binary or the Omarchy shell
 # (/usr/share/omarchy/shell, override with OMARCHY_SHELL) is missing, so
 # the script can run on stock Ubuntu CI.
@@ -35,11 +36,11 @@ elif [ -x "$qmllint" ]; then echo "skip qmllint (Omarchy shell not found at $she
 else echo "skip qmllint ($qmllint not found)"; fi
 shellcheck_bin=${SHELLCHECK:-$(command -v shellcheck || true)}
 if [ -n "$shellcheck_bin" ]; then
-  if "$shellcheck_bin" "$here/tools/sync-ui.sh" "$here/tests/run.sh"; then ok "shellcheck"; else bad "shellcheck"; fi
+  if "$shellcheck_bin" "$here/tools/sync-ui.sh" "$here/tests/run.sh" "$here/preview/lib.sh"; then ok "shellcheck"; else bad "shellcheck"; fi
 else echo "skip shellcheck (not installed; SHELLCHECK=... to point at one)"; fi
 
 # 2. sync-ui.sh against a throwaway git repo holding the working tree's ui/
-mkdir -p "$T/src"; cp -R "$here/ui" "$T/src/ui"
+mkdir -p "$T/src"; cp -R "$here/ui" "$T/src/ui"; cp -R "$here/preview" "$T/src/preview"
 git -C "$T/src" init -q; git -C "$T/src" add -A
 git -C "$T/src" -c user.name=t -c user.email=t@t commit -qm test; git -C "$T/src" tag v9.9.9
 cp -R "$here/tests/fixture" "$T/fx"; mkdir -p "$T/fx/plugin/tools"
@@ -50,6 +51,13 @@ expect "VERSION pins the commit" grep -q "^commit $(git -C "$T/src" rev-parse HE
 expect "--check on a clean copy" quiet sync --check
 expect "--check-upstream on a clean copy" quiet sync --check-upstream
 v="$T/fx/plugin/vendor/yoyo-ui"
+expect "preview/ is vendored next to ui/" test -f "$v/preview/KeyboardPanel.qml" -a -f "$v/preview/lib.sh"
+expect "MANIFEST covers preview/" grep -q ' preview/lib.sh$' "$v/MANIFEST"
+cp "$v/preview/lib.sh" "$T/keep-lib"; echo "# hand edit" >> "$v/preview/lib.sh"
+refuse "--check catches an edited preview file" quiet sync --check
+cp "$T/keep-lib" "$v/preview/lib.sh"; rm "$v/preview/KeyboardPanel.qml"
+refuse "--check catches a removed preview file" quiet sync --check
+sync v9.9.9 >/dev/null 2>&1
 cp "$v/ChipRow.qml" "$T/keep"; echo "// hand edit" >> "$v/ChipRow.qml"
 refuse "--check catches an edited file" quiet sync --check
 cp "$T/keep" "$v/ChipRow.qml"; touch "$v/Extra.qml"
@@ -61,9 +69,50 @@ mv "$T/kh" "$v/KeyHints.qml"
 echo "// hand edit" >> "$v/ChipRow.qml"
 (cd "$v" && find . -type f ! -name VERSION ! -name MANIFEST -printf '%P\n' | LC_ALL=C sort | while read -r f; do sha256sum -- "$f"; done) > "$v/MANIFEST"
 refuse "--check-upstream catches a forged MANIFEST" quiet sync --check-upstream
-resync() { sync v9.9.9 && sync --check; }
+resync() { sync v9.9.9 && sync --check && sync --check-upstream; }
 expect "re-sync restores the copy" quiet resync
 refuse "unknown ref fails" quiet sync nope
+
+# 2b. preview/lib.sh against a fake qs and a fake Omarchy shell: skips without
+# qs or the shell, lays out Commons / Ui / the KeyboardPanel stub / plugin/,
+# renders, and fails when nothing was saved.
+pv=$T/pv; mkdir -p "$pv/bin" "$pv/noqs" "$pv/omarchy/shell/Ui" "$pv/omarchy/shell/Commons" "$pv/plugin/docs" "$pv/out/sub"
+echo "// omarchy's real one" > "$pv/omarchy/shell/Ui/KeyboardPanel.qml"; echo "// other" > "$pv/omarchy/shell/Ui/Other.qml"
+echo x > "$pv/plugin/Panel.qml"; echo x > "$pv/plugin/preview.png"; echo x > "$pv/plugin/docs/a.png"
+cat > "$pv/bin/qs" <<'QS'
+#!/usr/bin/env bash
+# fake qs: record what the config dir holds, "render" by writing PREVIEW_OUT
+cfg=$2
+{ cd "$cfg" && find . | LC_ALL=C sort; echo "scale=$QT_SCALE_FACTOR extra=${EXTRA:-}"; echo "panel=$(md5sum < Ui/KeyboardPanel.qml | cut -c1-32)"; } > "$PREVIEW_OUT.tree"
+if [ -n "${FAKE_QS_FAIL:-}" ]; then echo oops; exit 1; fi
+echo fake > "$PREVIEW_OUT"; echo "saved $PREVIEW_OUT"
+QS
+chmod +x "$pv/bin/qs"; ln -s "$(command -v dirname)" "$pv/noqs/dirname"
+cat > "$pv/run.sh" <<RUN
+set -euo pipefail
+out=$pv/out
+source "$here/preview/lib.sh"
+yoyo_preview_init lib-test
+trap 'rm -rf "\$tmp"' EXIT
+yoyo_preview_stage "$pv/plugin" --exclude='./docs'
+yoyo_preview_render one.png . EXTRA=1
+RUN
+runlib() { env PATH="$pv/bin:$PATH" OMARCHY_PATH="$pv/omarchy" "$@" "$BASH" "$pv/run.sh" 2>&1; }
+skip_log=$(env PATH="$pv/noqs" OMARCHY_PATH="$pv/omarchy" "$BASH" "$pv/run.sh" 2>&1 || true)
+expect "lib.sh skips without qs" grep -q '^SKIP  render-previews (no qs)$' <<<"$skip_log"
+skip_log=$(runlib OMARCHY_PATH="$pv/none" || true)
+expect "lib.sh skips without Omarchy's shell" grep -q '^SKIP  render-previews (no Omarchy shell' <<<"$skip_log"
+log=$(runlib) || true
+expect "lib.sh renders through qs" grep -q "^saved $pv/out/one.png$" <<<"$log"
+tree=$(cat "$pv/out/one.png.tree" 2>/dev/null || true)
+expect "lib.sh: Commons is linked" grep -qx './Commons' <<<"$tree"
+expect "lib.sh: Omarchy's other Ui files are linked" grep -qx './Ui/Other.qml' <<<"$tree"
+expect "lib.sh: KeyboardPanel is the stub, not Omarchy's" grep -qx "panel=$(md5sum < "$here/preview/KeyboardPanel.qml" | cut -c1-32)" <<<"$tree"
+expect "lib.sh: plugin is copied" grep -qx './plugin/Panel.qml' <<<"$tree"
+refuse "lib.sh: docs/ and preview*.png are left out" grep -qE 'docs|preview\.png' <<<"$tree"
+expect "lib.sh: scale 2 and extra env reach qs" grep -qx 'scale=2 extra=1' <<<"$tree"
+log=$(runlib FAKE_QS_FAIL=1) || true
+expect "lib.sh: a render that saves nothing fails" grep -q '^FAIL  render one.png' <<<"$log"
 
 # 3–4. quickshell + logic.qml: skip when qs or the Omarchy shell is missing
 # (stock Ubuntu CI has neither).
