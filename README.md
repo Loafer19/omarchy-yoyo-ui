@@ -178,18 +178,20 @@ See [CHANGELOG.md](CHANGELOG.md).
 tests/run.sh [OUT_DIR]   # default tests/out
 ```
 
-Runs qmllint on `ui/` (any warning fails) and ShellCheck on the scripts
-(skipped if not installed; `SHELLCHECK=…`), round-trips `tools/sync-ui.sh` against a throwaway repo
-(clean `--check`, edited / added / removed file and forged `MANIFEST` all
-caught, bad ref fails), then renders `tests/fixture/` (a fake plugin with the
+Runs ShellCheck on the scripts (skipped if not installed; `SHELLCHECK=…`)
+and round-trips `tools/sync-ui.sh` against a throwaway repo (clean `--check`,
+edited / added / removed file and forged `MANIFEST` all caught, bad ref fails).
+When `qs` and `/usr/share/omarchy/shell` are present it also runs qmllint on
+`ui/` (any warning fails), renders `tests/fixture/` (a fake plugin with the
 library vendored by the script) offscreen with quickshell, twice (normal and
 with `Theme.foreground` retargeted), checking for QML warnings and that every
 import site shares one `Theme`, and runs `tests/fixture/logic.qml`: behaviour
 checks for `ConfirmController` (arm / confirm / disarm / timeout), `ActionRow`
 (own and shared controller, button style, disabled action), `HeaderChip`
 confirm mode, `EmptyState { fitContent }` pixel position, the `Theme` tokens,
-`StatusFooter { separator }`, `RowHover` and the text styles.
-`tests/run.sh docs` re-renders `docs/preview.png`. Needs `qs` and `/usr/share/omarchy/shell`.
+`StatusFooter { separator }`, `RowHover` and the text styles. qmllint and qs
+skip themselves when the binary or the Omarchy shell is missing, so CI on
+stock Ubuntu still covers ShellCheck and the sync-ui round trip.
 
 ## License
 
